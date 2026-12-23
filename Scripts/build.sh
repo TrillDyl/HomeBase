@@ -10,7 +10,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/HomeBase "$app/Contents/MacOS/"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
-codesign --force --sign - "$app"
+# A real certificate, if you have one, keeps calendar permission across rebuilds.
+identity=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')
+codesign --force --sign "${identity:--}" "$app"
 
 if [[ "${1:-}" == "--install" ]]; then
     mkdir -p ~/Applications

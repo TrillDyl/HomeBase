@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store: Store
+    private let calendar: CalendarFeed
     private var overlay: Overlay!
     private var quickAdd: QuickAdd!
     private let hotKeys = HotKeys()
@@ -15,14 +16,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     override init() {
         // HOMEBASE_DATA points at another folder, for trying things out safely.
-        let folder = ProcessInfo.processInfo.environment["HOMEBASE_DATA"].map { URL(fileURLWithPath: $0) }
-            ?? URL.applicationSupportDirectory.appendingPathComponent("HomeBase")
-        store = Store(folder: folder)
+        let sample = ProcessInfo.processInfo.environment["HOMEBASE_DATA"].map { URL(fileURLWithPath: $0) }
+        store = Store(folder: sample ?? URL.applicationSupportDirectory.appendingPathComponent("HomeBase"))
+        calendar = CalendarFeed(sampleFolder: sample)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        overlay = Overlay(content: HomeView(close: { [weak self] in self?.overlay.close() }).environmentObject(store))
+        overlay = Overlay(content: HomeView(close: { [weak self] in self?.overlay.close() })
+            .environmentObject(store).environmentObject(calendar))
         quickAdd = QuickAdd(store: store)
         buildMenus()
 
@@ -63,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func openHome() {
         store.refreshDay()
+        calendar.refresh()
         quickAdd.close()
         overlay.open()
     }
@@ -89,7 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func dayChanged() {
-        DispatchQueue.main.async { self.store.refreshDay() }
+        DispatchQueue.main.async {
+            self.store.refreshDay()
+            self.calendar.refresh()
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

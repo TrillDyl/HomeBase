@@ -15,24 +15,15 @@ struct HomeView: View {
                 .onTapGesture(perform: close)
                 .accessibilityHidden(true)
 
-            HStack(alignment: .top, spacing: 20) {
-                VStack(alignment: .leading, spacing: 32) {
-                    Header(veil: $veil)
-                    HStack(alignment: .top, spacing: 20) {
-                        TodayCard()
-                        StickiesCard()
-                    }
+            Dashboard { widget, size in
+                switch widget {
+                case .greeting: Header(veil: $veil)
+                case .todo: TodayCard()
+                case .notes: StickiesCard()
+                case .calendar: CalendarCard()
+                case .projects: ProjectsCard(selection: $openProject, height: size.height)
                 }
-                VStack(spacing: 20) {
-                    ProjectsCard(selection: $openProject)
-                    if let project = store.project(openProject) {
-                        ProjectDetail(project: project) { openProject = nil }
-                            .id(project.id)
-                    }
-                }
-                .frame(width: 370)
             }
-            .frame(maxWidth: 1560, maxHeight: .infinity, alignment: .top)
             // Clears the menu bar above and the Dock below.
             .padding(EdgeInsets(top: 72, leading: 48, bottom: 104, trailing: 48))
         }
@@ -85,7 +76,9 @@ private struct Header: View {
                     Text(context.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
                         .foregroundStyle(Theme.secondary)
                     Text(greeting(context.date)).font(.system(size: 42, weight: .thin))
+                        .lineLimit(1).minimumScaleFactor(0.5)
                 }
+                .modifier(CardMover())
             }
             HStack(spacing: 8) {
                 Text(store.quote(offset: offset)?.text ?? "Add a quote you want to see each morning.")
@@ -110,7 +103,8 @@ private struct Header: View {
         case 12..<17: "afternoon"
         default: "evening"
         }
-        let name = NSFullUserName().split(separator: " ").first.map { ", \($0)" } ?? ""
+        let full = UserDefaults.standard.string(forKey: "displayName") ?? NSFullUserName()
+        let name = full.split(separator: " ").first.map { ", \($0)" } ?? ""
         return "Good \(part)\(name)"
     }
 }
@@ -141,6 +135,7 @@ private struct QuotesEditor: View {
 }
 
 private struct SettingsView: View {
+    @EnvironmentObject private var store: Store
     @Binding var veil: Double
     @State private var atLogin = LoginItem.isOn
 
@@ -158,6 +153,13 @@ private struct SettingsView: View {
                     LoginItem.set(on)
                     atLogin = LoginItem.isOn
                 }
+            HStack {
+                Text("Drag a card by its title to move it, or by its corner to resize it.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Reset layout") { withAnimation(.snappy) { store.resetLayout() } }
+            }
             Divider()
             LabeledContent("Open or close HomeBase", value: Shortcut.open)
             LabeledContent("Quick add", value: Shortcut.quickAdd)
@@ -346,29 +348,44 @@ private struct Editor: View {
 private struct ProjectsCard: View {
     @EnvironmentObject private var store: Store
     @Binding var selection: Project.ID?
+    let height: CGFloat
+
+    /// A tall card shows a project under the list; a short one swaps to it.
+    private var tall: Bool { height >= 520 }
 
     var body: some View {
+        let project = store.project(selection)
         Card(title: "Projects") {
-            FitScroll {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(Area.allCases) { area in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(area.title).font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                            ForEach(store.data.projects.filter { $0.area == area }) { project in
-                                ProjectRow(project: project, selected: selection == project.id) {
-                                    selection = selection == project.id ? nil : project.id
-                                }
+            VStack(alignment: .leading, spacing: 18) {
+                if tall || project == nil { list }
+                if let project {
+                    if tall { Divider() }
+                    ProjectDetail(project: project) { selection = nil }.id(project.id)
+                }
+            }
+        }
+    }
+
+    private var list: some View {
+        FitScroll {
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(Area.allCases) { area in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(area.title).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                        ForEach(store.data.projects.filter { $0.area == area }) { project in
+                            ProjectRow(project: project, selected: selection == project.id) {
+                                selection = selection == project.id ? nil : project.id
                             }
-                            AddField(prompt: "Add a \(area.rawValue) project") { name in
-                                if let id = store.addProject(name, area: area) { selection = id }
-                            }
+                        }
+                        AddField(prompt: "Add a \(area.rawValue) project") { name in
+                            if let id = store.addProject(name, area: area) { selection = id }
                         }
                     }
                 }
-                .padding(.horizontal, 10)
             }
-            .padding(.horizontal, -10)
+            .padding(.horizontal, 10)
         }
+        .padding(.horizontal, -10)
     }
 }
 
@@ -406,21 +423,24 @@ private struct ProjectDetail: View {
     let close: () -> Void
 
     var body: some View {
-        Card(title: project.name) {
-            Menu {
-                ForEach(Area.allCases.filter { $0 != project.area }) { area in
-                    Button("Move to \(area.title)") { store.updateProject(project.id) { $0.area = area } }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(project.name).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                Spacer()
+                Menu {
+                    ForEach(Area.allCases.filter { $0 != project.area }) { area in
+                        Button("Move to \(area.title)") { store.updateProject(project.id) { $0.area = area } }
+                    }
+                    Button("Delete project", role: .destructive) { store.deleteProject(project.id) }
+                } label: {
+                    Image(systemName: "ellipsis")
                 }
-                Button("Delete project", role: .destructive) { store.deleteProject(project.id) }
-            } label: {
-                Image(systemName: "ellipsis")
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Project options")
+                IconButton(symbol: "xmark", label: "Close project", action: close)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("Project options")
-            IconButton(symbol: "xmark", label: "Close project", action: close)
-        } content: {
             FitScroll {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(project.todos) { TodoRow(todo: $0) }
@@ -432,7 +452,7 @@ private struct ProjectDetail: View {
             Editor(prompt: "Project notes", text: Binding(
                 get: { project.notes },
                 set: { text in store.updateProject(project.id) { $0.notes = text } }))
-                .frame(minHeight: 90, maxHeight: 220)
+                .frame(minHeight: 40)
         }
     }
 }

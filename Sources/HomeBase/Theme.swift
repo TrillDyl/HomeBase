@@ -36,10 +36,11 @@ struct Card<Content: View, Trailing: View>: View {
                 Spacer()
                 trailing
             }
+            .modifier(CardMover())
             content
         }
         .padding(20)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
             ZStack {
                 Blur(material: .hudWindow)

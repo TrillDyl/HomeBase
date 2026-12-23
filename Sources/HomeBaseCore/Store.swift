@@ -77,6 +77,22 @@ public final class Store: ObservableObject {
         if day != today { today = day }
     }
 
+    // MARK: Layout
+
+    public var layout: DashboardLayout { data.layout ?? .standard }
+
+    /// Moves or resizes a widget. False means there was no room.
+    @discardableResult
+    public func place(_ widget: CardKind, at rect: GridRect) -> Bool {
+        guard let next = layout.placing(widget, at: rect) else { return false }
+        if next != layout { change { $0.layout = next } }
+        return true
+    }
+
+    public func resetLayout() {
+        change { $0.layout = nil }
+    }
+
     // MARK: To-dos
 
     /// Open tasks from earlier days, waiting for a decision.

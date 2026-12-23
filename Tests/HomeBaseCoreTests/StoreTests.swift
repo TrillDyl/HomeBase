@@ -87,4 +87,33 @@ final class StoreTests: XCTestCase {
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         XCTAssertTrue(names.contains { $0.hasPrefix("homebase-unreadable-") })
     }
+
+    func testCarryoverSurvivesRelaunchAcrossSeveralDays() {
+        let friday = Day()
+        let store = Store(folder: folder, today: friday)
+        store.addTodo("unfinished")
+        store.save()
+        let monday = Store(folder: folder, today: friday.adding(days: 3))
+        XCTAssertEqual(monday.carriedOver.map(\.title), ["unfinished"])
+    }
+
+    func testFileFromBeforeLayoutsStillLoads() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = #"{"version":1,"todos":[],"projects":[],"quotes":[],"stickies":[{"id":"6F1B7D0E-3C3B-4C57-9C3E-0B7C1A9F2D11","text":"kept"}]}"#
+        try Data(old.utf8).write(to: folder.appendingPathComponent("homebase.json"))
+        let store = Store(folder: folder)
+        XCTAssertNil(store.problem)
+        XCTAssertEqual(store.data.stickies.first?.text, "kept")
+        XCTAssertEqual(store.layout, .standard)
+    }
+
+    func testMovedLayoutIsSavedAndCanBeReset() {
+        let store = Store(folder: folder)
+        XCTAssertTrue(store.place(.projects, at: GridRect(x: 16, y: 6, w: 8, h: 10)))
+        store.save()
+        let again = Store(folder: folder)
+        XCTAssertEqual(again.layout[.projects], GridRect(x: 16, y: 6, w: 8, h: 10))
+        again.resetLayout()
+        XCTAssertEqual(again.layout, .standard)
+    }
 }

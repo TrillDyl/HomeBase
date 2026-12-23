@@ -89,6 +89,8 @@ public struct HomeData: Codable, Equatable, Sendable {
     public var projects: [Project] = []
     public var quotes: [Quote] = []
     public var stickies: [Sticky] = []
+    /// Nil until something is moved. Optional, so older files still load.
+    public var layout: DashboardLayout?
 
     public init() {}
 
