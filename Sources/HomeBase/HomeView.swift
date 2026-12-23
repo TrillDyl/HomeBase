@@ -1,0 +1,438 @@
+import HomeBaseCore
+import SwiftUI
+
+struct HomeView: View {
+    @EnvironmentObject private var store: Store
+    let close: () -> Void
+    @State private var openProject: Project.ID?
+    @AppStorage("veil") private var veil = 0.4
+
+    var body: some View {
+        ZStack {
+            Blur().opacity(veil)
+            Color.black.opacity(0.12 + veil * 0.2)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: close)
+                .accessibilityHidden(true)
+
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: 32) {
+                    Header(veil: $veil)
+                    HStack(alignment: .top, spacing: 20) {
+                        TodayCard()
+                        StickiesCard()
+                    }
+                }
+                VStack(spacing: 20) {
+                    ProjectsCard(selection: $openProject)
+                    if let project = store.project(openProject) {
+                        ProjectDetail(project: project) { openProject = nil }
+                            .id(project.id)
+                    }
+                }
+                .frame(width: 370)
+            }
+            .frame(maxWidth: 1560, maxHeight: .infinity, alignment: .top)
+            // Clears the menu bar above and the Dock below.
+            .padding(EdgeInsets(top: 72, leading: 48, bottom: 104, trailing: 48))
+        }
+        .overlay(alignment: .bottom) { toast.padding(.bottom, 104) }
+        .font(.system(size: 14))
+        .foregroundStyle(Theme.primary)
+        .tint(.white)
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder private var toast: some View {
+        if let undo = store.undo {
+            HStack(spacing: 16) {
+                Text(undo.message)
+                Button("Undo") { store.undoDelete() }.buttonStyle(.plain).fontWeight(.semibold)
+            }
+            .modifier(ToastStyle())
+            .task(id: undo.id) {
+                try? await Task.sleep(for: .seconds(7))
+                if !Task.isCancelled { store.clearUndo() }
+            }
+        } else if let problem = store.problem {
+            Text(problem).modifier(ToastStyle())
+        }
+    }
+}
+
+private struct ToastStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 20).padding(.vertical, 12)
+            .background(Color.black.opacity(0.8), in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.line))
+    }
+}
+
+// MARK: - Header
+
+private struct Header: View {
+    @EnvironmentObject private var store: Store
+    @Binding var veil: Double
+    @AppStorage("quoteOffset") private var offset = 0
+    @State private var editingQuotes = false
+    @State private var showingSettings = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TimelineView(.everyMinute) { context in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(context.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                        .foregroundStyle(Theme.secondary)
+                    Text(greeting(context.date)).font(.system(size: 42, weight: .thin))
+                }
+            }
+            HStack(spacing: 8) {
+                Text(store.quote(offset: offset)?.text ?? "Add a quote you want to see each morning.")
+                    .font(.system(size: 17, weight: .light))
+                    .foregroundStyle(Theme.primary)
+                    .lineLimit(3)
+                if store.data.quotes.count > 1 {
+                    IconButton(symbol: "arrow.right", label: "Next quote") { offset += 1 }
+                }
+                IconButton(symbol: "quote.opening", label: "Edit quotes") { editingQuotes = true }
+                    .popover(isPresented: $editingQuotes, arrowEdge: .bottom) { QuotesEditor() }
+                IconButton(symbol: "slider.horizontal.3", label: "Settings") { showingSettings = true }
+                    .popover(isPresented: $showingSettings, arrowEdge: .bottom) { SettingsView(veil: $veil) }
+            }
+        }
+        .shadow(color: .black.opacity(0.35), radius: 8)
+    }
+
+    private func greeting(_ date: Date) -> String {
+        let part = switch Calendar.current.component(.hour, from: date) {
+        case 4..<12: "morning"
+        case 12..<17: "afternoon"
+        default: "evening"
+        }
+        let name = NSFullUserName().split(separator: " ").first.map { ", \($0)" } ?? ""
+        return "Good \(part)\(name)"
+    }
+}
+
+private struct QuotesEditor: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Quotes").font(.headline)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(store.data.quotes) { quote in
+                        HStack(alignment: .top) {
+                            Text(quote.text).frame(maxWidth: .infinity, alignment: .leading)
+                            IconButton(symbol: "xmark", label: "Delete quote") { store.deleteQuote(quote.id) }
+                        }
+                    }
+                }
+            }
+            .frame(height: 200)
+            Divider()
+            AddField(prompt: "Add a quote") { store.addQuote($0) }
+        }
+        .padding(18)
+        .frame(width: 360)
+    }
+}
+
+private struct SettingsView: View {
+    @Binding var veil: Double
+    @State private var atLogin = LoginItem.isOn
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Settings").font(.headline)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Background blur")
+                Slider(value: $veil, in: 0...1) { Text("Background blur") } minimumValueLabel: { Text("Clear") } maximumValueLabel: { Text("Frosted") }
+                    .labelsHidden()
+            }
+            Toggle("Open at login", isOn: $atLogin)
+                .onChange(of: atLogin) { _, on in
+                    guard on != LoginItem.isOn else { return }
+                    LoginItem.set(on)
+                    atLogin = LoginItem.isOn
+                }
+            Divider()
+            LabeledContent("Open or close HomeBase", value: Shortcut.open)
+            LabeledContent("Quick add", value: Shortcut.quickAdd)
+        }
+        .padding(18)
+        .frame(width: 320)
+    }
+}
+
+// MARK: - To-dos
+
+private struct TodoRow: View {
+    @EnvironmentObject private var store: Store
+    let todo: Todo
+    var schedulable = false
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Button { store.toggle(todo.id) } label: {
+                Image(systemName: todo.isDone ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15, weight: .light))
+                    .frame(width: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(todo.isDone ? "Mark \(todo.title) not done" : "Mark \(todo.title) done")
+            TextField("Task", text: Binding(get: { todo.title }, set: { store.rename(todo.id, to: $0) }), axis: .vertical)
+                .textFieldStyle(.plain)
+                .strikethrough(todo.isDone)
+            HStack(spacing: 0) {
+                if schedulable, !todo.isDone { ScheduleMenu(todo: todo) }
+                IconButton(symbol: "xmark", label: "Delete task") { store.deleteTodo(todo.id) }
+            }
+            .opacity(hovering ? 1 : 0)
+        }
+        .foregroundStyle(todo.isDone ? Theme.secondary : Theme.primary)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct ScheduleMenu: View {
+    @EnvironmentObject private var store: Store
+    let todo: Todo
+
+    var body: some View {
+        Menu {
+            if todo.day != store.today { Button("Today") { move(0) } }
+            Button("Tomorrow") { move(1) }
+            Button("In 3 days") { move(3) }
+            Button("In a week") { move(7) }
+        } label: {
+            Image(systemName: "calendar")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Reschedule")
+        .accessibilityLabel("Reschedule \(todo.title)")
+    }
+
+    private func move(_ days: Int) { store.schedule(todo.id, on: store.today.adding(days: days)) }
+}
+
+private struct TodayCard: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        Card(title: "To-do") {
+            FitScroll {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !store.carriedOver.isEmpty { carryOver }
+                    ForEach(store.todayTodos) { TodoRow(todo: $0, schedulable: true) }
+                    if !store.upcoming.isEmpty {
+                        Text("Upcoming").font(.system(size: 12)).foregroundStyle(Theme.secondary).padding(.top, 10)
+                        ForEach(store.upcoming) { todo in
+                            TodoRow(todo: todo, schedulable: true)
+                            if let day = todo.day {
+                                Text(day.date.formatted(.dateTime.weekday().month().day()))
+                                    .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                                    .padding(.leading, 26).padding(.top, -6)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            AddField(prompt: "Add a task for today") { store.addTodo($0) }
+        }
+    }
+
+    private var carryOver: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Left from before").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                Spacer()
+                Button("Keep all") { store.keepAllToday() }
+                    .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
+            }
+            ForEach(store.carriedOver) { todo in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Button { store.toggle(todo.id) } label: {
+                        Image(systemName: "circle").font(.system(size: 15, weight: .light)).frame(width: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Mark \(todo.title) done")
+                    Text(todo.title).frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Keep") { store.schedule(todo.id, on: store.today) }
+                        .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
+                    ScheduleMenu(todo: todo)
+                    Button("Drop") { store.deleteTodo(todo.id) }
+                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                }
+            }
+        }
+        .padding(14)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.bottom, 6)
+    }
+}
+
+// MARK: - Sticky notes
+
+private struct StickiesCard: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        Card(title: "Notes") {
+            IconButton(symbol: "plus", label: "New note") { store.addSticky() }
+        } content: {
+            if store.data.stickies.isEmpty {
+                Text("Reminders you want to see every day.").foregroundStyle(Theme.secondary)
+            } else {
+                FitScroll {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                        ForEach(store.data.stickies) { StickyView(sticky: $0) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct StickyView: View {
+    @EnvironmentObject private var store: Store
+    let sticky: Sticky
+    @State private var hovering = false
+
+    var body: some View {
+        Editor(prompt: "Write a note", text: Binding(get: { sticky.text }, set: { store.updateSticky(sticky.id, text: $0) }))
+            .padding(12)
+            .frame(height: 128)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+            .overlay(alignment: .topTrailing) {
+                IconButton(symbol: "xmark", label: "Delete note") { store.deleteSticky(sticky.id) }
+                    .padding(4)
+                    .opacity(hovering ? 1 : 0)
+            }
+            .onHover { hovering = $0 }
+    }
+}
+
+private struct Editor: View {
+    let prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        TextEditor(text: $text)
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.never)
+            .font(.system(size: 14))
+            .lineSpacing(3)
+            .padding(.horizontal, -5)
+            .accessibilityLabel(prompt)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(prompt).foregroundStyle(Theme.secondary).allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+// MARK: - Projects
+
+private struct ProjectsCard: View {
+    @EnvironmentObject private var store: Store
+    @Binding var selection: Project.ID?
+
+    var body: some View {
+        Card(title: "Projects") {
+            FitScroll {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(Area.allCases) { area in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(area.title).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                            ForEach(store.data.projects.filter { $0.area == area }) { project in
+                                ProjectRow(project: project, selected: selection == project.id) {
+                                    selection = selection == project.id ? nil : project.id
+                                }
+                            }
+                            AddField(prompt: "Add a \(area.rawValue) project") { name in
+                                if let id = store.addProject(name, area: area) { selection = id }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+            .padding(.horizontal, -10)
+        }
+    }
+}
+
+private struct ProjectRow: View {
+    let project: Project
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(project.name).lineLimit(1)
+                Spacer()
+                if project.openCount > 0 {
+                    Text("\(project.openCount)").monospacedDigit().foregroundStyle(Theme.secondary)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(selected ? Color.white.opacity(0.16) : hovering ? Theme.fill : .clear,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -10) // The highlight reaches past the text; the list leaves room for it.
+        .onHover { hovering = $0 }
+        .accessibilityLabel("\(project.name), \(project.openCount) open tasks")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct ProjectDetail: View {
+    @EnvironmentObject private var store: Store
+    let project: Project
+    let close: () -> Void
+
+    var body: some View {
+        Card(title: project.name) {
+            Menu {
+                ForEach(Area.allCases.filter { $0 != project.area }) { area in
+                    Button("Move to \(area.title)") { store.updateProject(project.id) { $0.area = area } }
+                }
+                Button("Delete project", role: .destructive) { store.deleteProject(project.id) }
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Project options")
+            IconButton(symbol: "xmark", label: "Close project", action: close)
+        } content: {
+            FitScroll {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(project.todos) { TodoRow(todo: $0) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            AddField(prompt: "Add a task") { store.addTodo($0, project: project.id) }
+            Divider()
+            Editor(prompt: "Project notes", text: Binding(
+                get: { project.notes },
+                set: { text in store.updateProject(project.id) { $0.notes = text } }))
+                .frame(minHeight: 90, maxHeight: 220)
+        }
+    }
+}
