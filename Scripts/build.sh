@@ -7,11 +7,12 @@ swift build -c release
 app=build/HomeBase.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp .build/release/HomeBase "$app/Contents/MacOS/"
+cp .build/release/HomeBase .build/release/homebase-mcp "$app/Contents/MacOS/"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
 # A real certificate, if you have one, keeps calendar permission across rebuilds.
 identity=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')
+codesign --force --sign "${identity:--}" "$app/Contents/MacOS/homebase-mcp"
 codesign --force --sign "${identity:--}" "$app"
 
 if [[ "${1:-}" == "--install" ]]; then

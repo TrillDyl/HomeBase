@@ -7,7 +7,10 @@ let package = Package(
     targets: [
         .target(name: "HomeBaseCore"),
         .executableTarget(name: "HomeBase", dependencies: ["HomeBaseCore"]),
+        .target(name: "HomeBaseMCP", dependencies: ["HomeBaseCore"]),
+        .executableTarget(name: "homebase-mcp", dependencies: ["HomeBaseMCP"]),
         .testTarget(name: "HomeBaseCoreTests", dependencies: ["HomeBaseCore"]),
+        .testTarget(name: "HomeBaseMCPTests", dependencies: ["HomeBaseMCP"]),
     ],
     swiftLanguageModes: [.v5]
 )

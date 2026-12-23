@@ -15,53 +15,122 @@ public final class Store: ObservableObject {
     @Published public private(set) var undo: Undo?
     @Published public private(set) var problem: String?
 
+    private let folder: URL
     private let file: URL
-    private var pendingSave: Task<Void, Never>?
+    private let setsAside: Bool
+    /// The file as last read or written, to notice changes made elsewhere.
+    private var known: Data?
+    private var isBlocked = false
+    private var lockDepth = 0
+    private var watcher: DispatchSourceFileSystemObject?
 
-    public init(folder: URL, today: Day = Day()) {
+    /// `setsAside` moves a file that cannot be read out of the way and starts
+    /// again. Without it, such a file is left alone and nothing is saved.
+    public init(folder: URL, today: Day = Day(), setsAside: Bool = true) {
+        self.folder = folder
         self.file = folder.appendingPathComponent("homebase.json")
+        self.setsAside = setsAside
         self.today = today
         self.data = .starter
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if FileManager.default.fileExists(atPath: file.path) {
-                data = try JSONDecoder().decode(HomeData.self, from: Data(contentsOf: file))
-                data.layout = data.layout?.filled()
-                data.stickies = NoteGrid.filled(data.stickies)
-            }
         } catch {
-            // Never overwrite a file we could not read: set it aside first.
-            let aside = folder.appendingPathComponent("homebase-unreadable-\(Int(Date().timeIntervalSince1970)).json")
-            try? FileManager.default.moveItem(at: file, to: aside)
-            problem = "Saved data could not be read. It was kept as \(aside.lastPathComponent)."
+            problem = "Could not save: \(error.localizedDescription)"
         }
+        pull()
     }
 
     // MARK: Saving
 
-    private func change(_ edit: (inout HomeData) -> Void) {
-        // Undo restores a whole snapshot, so a later edit must retire it.
-        undo = nil
-        edit(&data)
-        pendingSave?.cancel()
-        pendingSave = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled { self?.save() }
+    // The app and Claude's helper share one file. Every change takes a lock,
+    // reads the latest version, edits it and saves, so neither undoes the other.
+
+    private func locked(_ body: () -> Void) {
+        lockDepth += 1
+        defer { lockDepth -= 1 }
+        guard lockDepth == 1 else { return body() }
+        let lock = open(folder.appendingPathComponent(".homebase.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        if lock >= 0 { while flock(lock, LOCK_EX) != 0 && errno == EINTR {} }
+        defer { if lock >= 0 { close(lock) } }
+        body()
+    }
+
+    /// Picks up changes made outside this process.
+    public func pull() {
+        locked {
+            guard FileManager.default.fileExists(atPath: file.path) else { return }
+            do {
+                let bytes = try Data(contentsOf: file)
+                guard bytes != known else { return }
+                var next = try JSONDecoder().decode(HomeData.self, from: bytes)
+                next.layout = next.layout?.filled()
+                next.stickies = NoteGrid.filled(next.stickies)
+                known = bytes
+                isBlocked = false
+                if next != data {
+                    // Undo restores a whole snapshot, which would drop these changes.
+                    undo = nil
+                    data = next
+                }
+            } catch {
+                guard setsAside else {
+                    isBlocked = true
+                    problem = "Saved data could not be read, so nothing was changed."
+                    return
+                }
+                // Never overwrite a file we could not read: set it aside first.
+                let aside = folder.appendingPathComponent("homebase-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+                try? FileManager.default.moveItem(at: file, to: aside)
+                problem = "Saved data could not be read. It was kept as \(aside.lastPathComponent)."
+            }
+        }
+    }
+
+    /// Keeps `data` current while another process changes the file.
+    public func watch() {
+        let descriptor = open(folder.path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.pull() } }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        watcher = source
+    }
+
+    /// `undoable` is the message to show with an Undo button. Any other change
+    /// retires an earlier undo.
+    private func change(undoable message: String? = nil, _ edit: (inout HomeData) -> Void) {
+        locked {
+            pull()
+            let before = data
+            var next = data
+            edit(&next)
+            data = next
+            undo = message.map { Undo(message: $0, restore: before) }
+            write()
         }
     }
 
     private func delete(_ message: String, _ edit: (inout HomeData) -> Void) {
-        let snapshot = Undo(message: message, restore: data)
-        change(edit)
-        undo = snapshot
+        change(undoable: message, edit)
     }
 
     public func save() {
-        pendingSave?.cancel()
+        locked {
+            pull()
+            write()
+        }
+    }
+
+    private func write() {
+        guard !isBlocked else { return }
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(data).write(to: file, options: .atomic)
+            let bytes = try encoder.encode(data)
+            guard bytes != known else { return }
+            try bytes.write(to: file, options: .atomic)
+            known = bytes
             problem = nil
         } catch {
             problem = "Could not save: \(error.localizedDescription)"
@@ -69,8 +138,7 @@ public final class Store: ObservableObject {
     }
 
     public func undoDelete() {
-        guard let undo else { return }
-        change { $0 = undo.restore }
+        change { if let undo = self.undo { $0 = undo.restore } }
     }
 
     public func clearUndo() { undo = nil }
@@ -86,6 +154,7 @@ public final class Store: ObservableObject {
     /// Moves or resizes a widget. False means there was no room.
     @discardableResult
     public func place(_ widget: CardKind, at rect: GridRect) -> Bool {
+        pull()
         guard let next = layout.placing(widget, at: rect) else { return false }
         if next != layout { change { $0.layout = next } }
         return true
@@ -111,18 +180,28 @@ public final class Store: ObservableObject {
             .sorted { ($0.day ?? today) < ($1.day ?? today) }
     }
 
-    /// Adds to a project, or to today's list when `project` is nil.
+    /// Adds to a project, or to the to-do list when `project` is nil.
     @discardableResult
-    public func addTodo(_ title: String, project: Project.ID? = nil) -> Bool {
+    public func addTodo(_ title: String, project: Project.ID? = nil, on day: Day? = nil) -> Todo.ID? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
-        if let project {
-            guard let i = data.projects.firstIndex(where: { $0.id == project }) else { return false }
-            change { $0.projects[i].todos.append(Todo(title: title)) }
-        } else {
-            change { $0.todos.append(Todo(title: title, day: today)) }
+        guard !title.isEmpty else { return nil }
+        let todo = Todo(title: title, day: project == nil ? day ?? today : nil)
+        var added = false
+        change { d in
+            if let project {
+                guard let i = d.projects.firstIndex(where: { $0.id == project }) else { return }
+                d.projects[i].todos.append(todo)
+            } else {
+                d.todos.append(todo)
+            }
+            added = true
         }
-        return true
+        return added ? todo.id : nil
+    }
+
+    /// Finds a task on the to-do list, in a project or in a goal.
+    public func todo(_ id: Todo.ID) -> Todo? {
+        (data.todos + data.projects.flatMap(\.todos) + data.goals.flatMap(\.steps)).first { $0.id == id }
     }
 
     /// Finds a task wherever it lives: today's list, a project or a goal.
@@ -164,9 +243,10 @@ public final class Store: ObservableObject {
     }
 
     public func keepAllToday() {
-        let ids = Set(carriedOver.map(\.id))
         change { d in
-            for i in d.todos.indices where ids.contains(d.todos[i].id) { d.todos[i].day = today }
+            for i in d.todos.indices where !d.todos[i].isDone && (d.todos[i].day ?? today) < today {
+                d.todos[i].day = today
+            }
         }
     }
 
@@ -194,8 +274,9 @@ public final class Store: ObservableObject {
     }
 
     public func updateProject(_ id: Project.ID, _ body: (inout Project) -> Void) {
-        guard let i = data.projects.firstIndex(where: { $0.id == id }) else { return }
-        change { body(&$0.projects[i]) }
+        change { d in
+            if let i = d.projects.firstIndex(where: { $0.id == id }) { body(&d.projects[i]) }
+        }
     }
 
     public func deleteProject(_ id: Project.ID) {
@@ -223,8 +304,8 @@ public final class Store: ObservableObject {
     }
 
     public func updateGoal(_ id: Goal.ID, _ body: (inout Goal) -> Void) {
-        guard let i = data.goals.firstIndex(where: { $0.id == id }) else { return }
         change { d in
+            guard let i = d.goals.firstIndex(where: { $0.id == id }) else { return }
             body(&d.goals[i])
             // Only short-term goals work toward another, and only a long-term one.
             if d.goals[i].term == .long {
@@ -239,10 +320,13 @@ public final class Store: ObservableObject {
         updateGoal(id) { $0.completedOn = done ? today : nil }
     }
 
-    public func addStep(_ title: String, to id: Goal.ID) {
+    @discardableResult
+    public func addStep(_ title: String, to id: Goal.ID) -> Todo.ID? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        updateGoal(id) { $0.steps.append(Todo(title: title)) }
+        guard !title.isEmpty else { return nil }
+        let step = Todo(title: title)
+        updateGoal(id) { $0.steps.append(step) }
+        return step.id
     }
 
     public func deleteGoal(_ id: Goal.ID) {
@@ -270,6 +354,7 @@ public final class Store: ObservableObject {
 
     /// Puts a step on today's list, once.
     public func sendToToday(_ step: Todo) {
+        pull()
         guard !step.isDone, !isOnList(step.id) else { return }
         change { $0.todos.append(Todo(title: step.title, day: today, source: step.id)) }
     }
@@ -284,10 +369,13 @@ public final class Store: ObservableObject {
         return data.quotes[((days + offset) % n + n) % n]
     }
 
-    public func addQuote(_ text: String) {
+    @discardableResult
+    public func addQuote(_ text: String) -> Quote.ID? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        change { $0.quotes.append(Quote(text: text)) }
+        guard !text.isEmpty else { return nil }
+        let quote = Quote(text: text)
+        change { $0.quotes.append(quote) }
+        return quote.id
     }
 
     public func deleteQuote(_ id: Quote.ID) {
@@ -297,14 +385,15 @@ public final class Store: ObservableObject {
     // MARK: Sticky notes
 
     @discardableResult
-    public func addSticky() -> Sticky.ID {
-        let note = Sticky()
+    public func addSticky(_ text: String = "") -> Sticky.ID {
+        let note = Sticky(text: text)
         change { $0.stickies = NoteGrid.filled($0.stickies + [note]) }
         return note.id
     }
 
     /// Moves or resizes a note, sliding others out of its way.
     public func placeSticky(_ id: Sticky.ID, at rect: GridRect) {
+        pull()
         let next = NoteGrid.placing(id, at: rect, in: data.stickies)
         if next != data.stickies { change { $0.stickies = next } }
     }

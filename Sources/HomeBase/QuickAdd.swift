@@ -64,7 +64,7 @@ struct QuickAddView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 20, weight: .light))
                     .focused($focused)
-                    .onSubmit { if store.addTodo(text, project: destination) { close() } }
+                    .onSubmit { if store.addTodo(text, project: destination) != nil { close() } }
                     .onKeyPress(.downArrow) { move(1); return .handled }
                     .onKeyPress(.upArrow) { move(-1); return .handled }
             }

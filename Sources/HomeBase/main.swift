@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlay = Overlay(content: HomeView(close: { [weak self] in self?.overlay.close() })
             .environmentObject(store).environmentObject(calendar))
         quickAdd = QuickAdd(store: store)
+        // Shows changes Claude makes right away.
+        store.watch()
         buildMenus()
 
         var refused: [String] = []

@@ -9,6 +9,15 @@ public struct Day: Codable, Hashable, Comparable, Sendable {
         key = String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
     }
 
+    /// Nil unless `key` is a real date written as "yyyy-MM-dd".
+    public init?(key: String) {
+        let p = key.split(separator: "-", omittingEmptySubsequences: false).compactMap { Int($0) }
+        guard p.count == 3, (1900...9999).contains(p[0]),
+              let date = Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)),
+              Day(date).key == key else { return nil }
+        self.key = key
+    }
+
     public init(from decoder: Decoder) throws {
         key = try decoder.singleValueContainer().decode(String.self)
     }

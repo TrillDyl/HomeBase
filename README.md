@@ -10,6 +10,7 @@ the screen and shows your day; press it again and your windows come back.
 - **Goals**, short and long term in one view; send a step to today's list, or let a goal follow a project
 - **Today's events** from Apple Calendar, read only
 - **Notes and a daily quote** to see every morning; drag notes around and resize them
+- **Works with Claude:** ask Claude to add or change tasks, projects, goals and notes, and see it on the dashboard right away
 - **Your layout:** drag a card by its title to move it, or by its corner to resize it
 
 Built with SwiftUI and AppKit, with no third-party dependencies.
@@ -38,11 +39,41 @@ login" the first time it runs; you can change that in its settings.
 
 Run the tests with `swift test`.
 
+## Use it with Claude
+
+HomeBase includes an MCP server, so Claude can read and change your dashboard.
+It runs on your Mac and only while Claude is using it.
+
+**Claude Code**
+
+```bash
+claude mcp add --scope user homebase -- ~/Applications/HomeBase.app/Contents/MacOS/homebase-mcp
+```
+
+**Claude desktop app:** open Settings > Developer > Edit Config, add this with
+your own user name, then restart Claude.
+
+```json
+{
+  "mcpServers": {
+    "homebase": {
+      "command": "/Users/YOU/Applications/HomeBase.app/Contents/MacOS/homebase-mcp"
+    }
+  }
+}
+```
+
+Then ask for things like "add a task to my Portal project" or "what's on my list
+today?". Project tasks go on the to-do list only when you ask. The server can't
+be reached from Claude on the web or your phone, and it can't see your calendar.
+
 ## Your data
 
 Everything stays on your Mac, in
 `~/Library/Application Support/HomeBase/homebase.json`. HomeBase makes no network
-requests and has no accounts or analytics.
+requests and has no accounts or analytics. If you connect Claude, whatever it
+reads from your dashboard becomes part of that conversation and is sent to
+Anthropic.
 
 Calendar access is optional. HomeBase asks only when you click Connect Calendar,
 and it never changes or saves your events. You can turn access off in System
@@ -54,4 +85,5 @@ another folder. Sample events are then read from `calendar.json` in that folder.
 ## Code
 
 - `Sources/HomeBaseCore`: data model, saving, carryover, quote rotation and layout
+- `Sources/HomeBaseMCP`: the MCP server and its tools; `Sources/homebase-mcp` starts it
 - `Sources/HomeBase`: overlay window, shortcuts, quick add, calendar and interface

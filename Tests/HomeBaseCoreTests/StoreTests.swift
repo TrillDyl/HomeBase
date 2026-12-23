@@ -53,8 +53,8 @@ final class StoreTests: XCTestCase {
     func testQuickAddGoesToProjectAndRejectsBlank() throws {
         let store = Store(folder: folder)
         let id = try XCTUnwrap(store.addProject("Portal", area: .work))
-        XCTAssertTrue(store.addTodo(" ship it ", project: id))
-        XCTAssertFalse(store.addTodo("   "))
+        XCTAssertNotNil(store.addTodo(" ship it ", project: id))
+        XCTAssertNil(store.addTodo("   "))
         XCTAssertEqual(store.project(id)?.todos.map(\.title), ["ship it"])
         XCTAssertTrue(store.data.todos.isEmpty)
     }
