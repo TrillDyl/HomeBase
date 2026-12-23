@@ -98,10 +98,9 @@ private struct GoalRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 if open {
-                    TextField("Goal", text: Binding(
+                    TitleField(prompt: "Goal", text: Binding(
                         get: { goal.title },
-                        set: { title in store.updateGoal(goal.id) { $0.title = title } }), axis: .vertical)
-                        .textFieldStyle(.plain)
+                        set: { title in store.updateGoal(goal.id) { $0.title = title } }))
                 } else {
                     Text(goal.title).lineLimit(1)
                 }

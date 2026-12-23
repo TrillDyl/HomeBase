@@ -9,7 +9,7 @@ the screen and shows your day; press it again and your windows come back.
 - **Projects** split into work and personal, each with its own tasks and notes; add a task to today's list when it needs doing
 - **Goals**, short and long term in one view; send a step to today's list, or let a goal follow a project
 - **Today's events** from Apple Calendar, read only
-- **Notes and a daily quote** to see every morning
+- **Notes and a daily quote** to see every morning; drag notes around and resize them
 - **Your layout:** drag a card by its title to move it, or by its corner to resize it
 
 Built with SwiftUI and AppKit, with no third-party dependencies.

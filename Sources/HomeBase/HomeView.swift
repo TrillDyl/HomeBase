@@ -19,7 +19,7 @@ struct HomeView: View {
                 switch widget {
                 case .greeting: Header(veil: $veil)
                 case .todo: TodayCard()
-                case .notes: StickiesCard()
+                case .notes: NotesCard()
                 case .calendar: CalendarCard()
                 case .goals: GoalsCard()
                 case .projects: ProjectsCard(selection: $openProject, height: size.height)
@@ -189,8 +189,7 @@ struct TodoRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(todo.isDone ? "Mark \(todo.title) not done" : "Mark \(todo.title) done")
-            TextField("Task", text: Binding(get: { todo.title }, set: { store.rename(todo.id, to: $0) }), axis: .vertical)
-                .textFieldStyle(.plain)
+            TitleField(prompt: "Task", text: Binding(get: { todo.title }, set: { store.rename(todo.id, to: $0) }))
                 .strikethrough(todo.isDone)
             if sendable, !todo.isDone {
                 if store.isOnList(todo.id) {
@@ -291,52 +290,59 @@ private struct TodayCard: View {
     }
 }
 
-// MARK: - Sticky notes
+// MARK: - Text editing
 
-private struct StickiesCard: View {
-    @EnvironmentObject private var store: Store
+/// Keeps what you type in the field itself and passes it on. Binding a field
+/// straight to the store redraws it mid-word, which loses letters.
+private struct Drafting: ViewModifier {
+    @Binding var draft: String
+    @Binding var text: String
+    @FocusState private var focused: Bool
 
-    var body: some View {
-        Card(title: "Notes") {
-            IconButton(symbol: "plus", label: "New note") { store.addSticky() }
-        } content: {
-            if store.data.stickies.isEmpty {
-                Text("Reminders you want to see every day.").foregroundStyle(Theme.secondary)
-            } else {
-                FitScroll {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-                        ForEach(store.data.stickies) { StickyView(sticky: $0) }
-                    }
-                }
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .onChange(of: draft) { _, new in
+                if new != text { text = new }
             }
-        }
-    }
-}
-
-private struct StickyView: View {
-    @EnvironmentObject private var store: Store
-    let sticky: Sticky
-
-    var body: some View {
-        Editor(prompt: "Write a note", text: Binding(get: { sticky.text }, set: { store.updateSticky(sticky.id, text: $0) }))
-            .padding(12)
-            .padding(.trailing, 14)
-            .frame(height: 128)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
-            .overlay(alignment: .topTrailing) {
-                IconButton(symbol: "xmark", label: "Delete note") { store.deleteSticky(sticky.id) }
-                    .padding(4)
+            .onChange(of: text) { _, new in
+                // Changes from elsewhere, such as undo, never interrupt typing.
+                if !focused, new != draft { draft = new }
             }
     }
 }
 
-private struct Editor: View {
+struct TitleField: View {
     let prompt: String
     @Binding var text: String
+    @State private var draft: String
+
+    init(prompt: String, text: Binding<String>) {
+        self.prompt = prompt
+        _text = text
+        _draft = State(initialValue: text.wrappedValue)
+    }
 
     var body: some View {
-        TextEditor(text: $text)
+        TextField(prompt, text: $draft, axis: .vertical)
+            .textFieldStyle(.plain)
+            .modifier(Drafting(draft: $draft, text: $text))
+    }
+}
+
+struct Editor: View {
+    let prompt: String
+    @Binding var text: String
+    @State private var draft: String
+
+    init(prompt: String, text: Binding<String>) {
+        self.prompt = prompt
+        _text = text
+        _draft = State(initialValue: text.wrappedValue)
+    }
+
+    var body: some View {
+        TextEditor(text: $draft)
             .scrollContentBackground(.hidden)
             .scrollIndicators(.never)
             .font(.system(size: 14))
@@ -344,10 +350,11 @@ private struct Editor: View {
             .padding(.horizontal, -5)
             .accessibilityLabel(prompt)
             .overlay(alignment: .topLeading) {
-                if text.isEmpty {
+                if draft.isEmpty {
                     Text(prompt).foregroundStyle(Theme.secondary).allowsHitTesting(false)
                 }
             }
+            .modifier(Drafting(draft: $draft, text: $text))
     }
 }
 

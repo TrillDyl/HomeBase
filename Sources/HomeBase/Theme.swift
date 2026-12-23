@@ -47,6 +47,8 @@ struct Card<Content: View, Trailing: View>: View {
                 Color.black.opacity(0.34)
             }
             .clipShape(shape)
+            // Clicking an empty part of a card finishes whatever you were typing.
+            .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
         }
         .overlay(shape.strokeBorder(Theme.line))
     }

@@ -27,6 +27,7 @@ public final class Store: ObservableObject {
             if FileManager.default.fileExists(atPath: file.path) {
                 data = try JSONDecoder().decode(HomeData.self, from: Data(contentsOf: file))
                 data.layout = data.layout?.filled()
+                data.stickies = NoteGrid.filled(data.stickies)
             }
         } catch {
             // Never overwrite a file we could not read: set it aside first.
@@ -295,8 +296,17 @@ public final class Store: ObservableObject {
 
     // MARK: Sticky notes
 
-    public func addSticky() {
-        change { $0.stickies.append(Sticky()) }
+    @discardableResult
+    public func addSticky() -> Sticky.ID {
+        let note = Sticky()
+        change { $0.stickies = NoteGrid.filled($0.stickies + [note]) }
+        return note.id
+    }
+
+    /// Moves or resizes a note, sliding others out of its way.
+    public func placeSticky(_ id: Sticky.ID, at rect: GridRect) {
+        let next = NoteGrid.placing(id, at: rect, in: data.stickies)
+        if next != data.stickies { change { $0.stickies = next } }
     }
 
     public func updateSticky(_ id: Sticky.ID, text: String) {

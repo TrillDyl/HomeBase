@@ -83,6 +83,8 @@ public struct Quote: Codable, Identifiable, Equatable, Sendable {
 public struct Sticky: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var text: String
+    /// Place and size in the Notes card. Filled in when notes are loaded or added.
+    public var frame: GridRect?
 
     public init(text: String = "") { self.text = text }
 }
