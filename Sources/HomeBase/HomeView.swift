@@ -176,9 +176,8 @@ struct TodoRow: View {
     @EnvironmentObject private var store: Store
     let todo: Todo
     var schedulable = false
-    /// Offers to put this step on today's list.
+    /// Offers to put this step or project task on today's list.
     var sendable = false
-    @State private var hovering = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -205,12 +204,10 @@ struct TodoRow: View {
             }
             HStack(spacing: 0) {
                 if schedulable, !todo.isDone { ScheduleMenu(todo: todo) }
-                IconButton(symbol: "xmark", label: "Delete task") { store.deleteTodo(todo.id) }
+                IconButton(symbol: "xmark", label: "Delete \(todo.title)") { store.deleteTodo(todo.id) }
             }
-            .opacity(hovering ? 1 : 0)
         }
         .foregroundStyle(todo.isDone ? Theme.secondary : Theme.primary)
-        .onHover { hovering = $0 }
     }
 }
 
@@ -319,20 +316,18 @@ private struct StickiesCard: View {
 private struct StickyView: View {
     @EnvironmentObject private var store: Store
     let sticky: Sticky
-    @State private var hovering = false
 
     var body: some View {
         Editor(prompt: "Write a note", text: Binding(get: { sticky.text }, set: { store.updateSticky(sticky.id, text: $0) }))
             .padding(12)
+            .padding(.trailing, 14)
             .frame(height: 128)
             .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
             .overlay(alignment: .topTrailing) {
                 IconButton(symbol: "xmark", label: "Delete note") { store.deleteSticky(sticky.id) }
                     .padding(4)
-                    .opacity(hovering ? 1 : 0)
             }
-            .onHover { hovering = $0 }
     }
 }
 
@@ -456,7 +451,7 @@ private struct ProjectDetail: View {
             }
             FitScroll {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(project.todos) { TodoRow(todo: $0) }
+                    ForEach(project.todos) { TodoRow(todo: $0, sendable: true) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

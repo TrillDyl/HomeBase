@@ -184,4 +184,32 @@ final class StoreTests: XCTestCase {
         goal.term = .long
         XCTAssertEqual(goal.timeLeft(from: day), String(goal.target!.key.prefix(4)))
     }
+
+    func testProjectTaskReachesTodayOnlyWhenSent() throws {
+        let store = Store(folder: folder)
+        let id = try XCTUnwrap(store.addProject("Portal", area: .work))
+        store.addTodo("ship", project: id)
+        XCTAssertTrue(store.todayTodos.isEmpty)
+        let task = store.data.projects[0].todos[0]
+        store.sendToToday(task)
+        XCTAssertEqual(store.todayTodos.map(\.title), ["ship"])
+        XCTAssertEqual(store.project(id)?.openCount, 1)
+        store.toggle(store.data.todos[0].id)
+        XCTAssertEqual(store.project(id)?.openCount, 0)
+    }
+
+    func testDeletingProjectTaskAndTodayCopyAreSeparate() throws {
+        let store = Store(folder: folder)
+        let id = try XCTUnwrap(store.addProject("Portal", area: .work))
+        store.addTodo("ship", project: id)
+        let task = store.data.projects[0].todos[0]
+        store.sendToToday(task)
+        store.deleteTodo(store.data.todos[0].id)
+        XCTAssertEqual(store.project(id)?.todos.count, 1)
+        XCTAssertFalse(store.isOnList(task.id))
+        store.deleteTodo(task.id)
+        XCTAssertEqual(store.project(id)?.todos.count, 0)
+        store.undoDelete()
+        XCTAssertEqual(store.project(id)?.todos.map(\.title), ["ship"])
+    }
 }
