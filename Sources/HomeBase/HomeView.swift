@@ -21,6 +21,7 @@ struct HomeView: View {
                 case .todo: TodayCard()
                 case .notes: StickiesCard()
                 case .calendar: CalendarCard()
+                case .goals: GoalsCard()
                 case .projects: ProjectsCard(selection: $openProject, height: size.height)
                 }
             }
@@ -171,10 +172,12 @@ private struct SettingsView: View {
 
 // MARK: - To-dos
 
-private struct TodoRow: View {
+struct TodoRow: View {
     @EnvironmentObject private var store: Store
     let todo: Todo
     var schedulable = false
+    /// Offers to put this step on today's list.
+    var sendable = false
     @State private var hovering = false
 
     var body: some View {
@@ -190,6 +193,16 @@ private struct TodoRow: View {
             TextField("Task", text: Binding(get: { todo.title }, set: { store.rename(todo.id, to: $0) }), axis: .vertical)
                 .textFieldStyle(.plain)
                 .strikethrough(todo.isDone)
+            if sendable, !todo.isDone {
+                if store.isOnList(todo.id) {
+                    Text("On your list").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                } else {
+                    Button("Do today") { store.sendToToday(todo) }
+                        .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
+                        .help("Add to today's list")
+                        .accessibilityLabel("Add \(todo.title) to today's list")
+                }
+            }
             HStack(spacing: 0) {
                 if schedulable, !todo.isDone { ScheduleMenu(todo: todo) }
                 IconButton(symbol: "xmark", label: "Delete task") { store.deleteTodo(todo.id) }

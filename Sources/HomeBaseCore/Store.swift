@@ -26,6 +26,7 @@ public final class Store: ObservableObject {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: file.path) {
                 data = try JSONDecoder().decode(HomeData.self, from: Data(contentsOf: file))
+                data.layout = data.layout?.filled()
             }
         } catch {
             // Never overwrite a file we could not read: set it aside first.
@@ -123,23 +124,34 @@ public final class Store: ObservableObject {
         return true
     }
 
-    private func edit(_ id: Todo.ID, _ body: (inout Todo) -> Void) {
-        change { d in
-            if let i = d.todos.firstIndex(where: { $0.id == id }) {
-                body(&d.todos[i])
-                return
-            }
-            for p in d.projects.indices {
-                if let i = d.projects[p].todos.firstIndex(where: { $0.id == id }) {
-                    body(&d.projects[p].todos[i])
-                    return
-                }
-            }
+    /// Finds a task wherever it lives: today's list, a project or a goal.
+    private static func edit(_ id: Todo.ID, in d: inout HomeData, _ body: (inout Todo) -> Void) {
+        if let i = d.todos.firstIndex(where: { $0.id == id }) { return body(&d.todos[i]) }
+        for p in d.projects.indices {
+            if let i = d.projects[p].todos.firstIndex(where: { $0.id == id }) { return body(&d.projects[p].todos[i]) }
+        }
+        for g in d.goals.indices {
+            if let i = d.goals[g].steps.firstIndex(where: { $0.id == id }) { return body(&d.goals[g].steps[i]) }
         }
     }
 
+    private func edit(_ id: Todo.ID, _ body: (inout Todo) -> Void) {
+        change { Store.edit(id, in: &$0, body) }
+    }
+
+    /// Checks a task on or off, along with whatever it was sent from or to.
     public func toggle(_ id: Todo.ID) {
-        edit(id) { $0.completedOn = $0.isDone ? nil : today }
+        change { d in
+            var done: Day?
+            var source: UUID?
+            Store.edit(id, in: &d) {
+                $0.completedOn = $0.isDone ? nil : today
+                done = $0.completedOn
+                source = $0.source
+            }
+            if let source { Store.edit(source, in: &d) { $0.completedOn = done } }
+            for i in d.todos.indices where d.todos[i].source == id { d.todos[i].completedOn = done }
+        }
     }
 
     public func rename(_ id: Todo.ID, to title: String) {
@@ -161,6 +173,7 @@ public final class Store: ObservableObject {
         delete("Task deleted") { d in
             d.todos.removeAll { $0.id == id }
             for p in d.projects.indices { d.projects[p].todos.removeAll { $0.id == id } }
+            for g in d.goals.indices { d.goals[g].steps.removeAll { $0.id == id } }
         }
     }
 
@@ -185,7 +198,79 @@ public final class Store: ObservableObject {
     }
 
     public func deleteProject(_ id: Project.ID) {
-        delete("Project deleted") { $0.projects.removeAll { $0.id == id } }
+        delete("Project deleted") { d in
+            d.projects.removeAll { $0.id == id }
+            for g in d.goals.indices where d.goals[g].project == id { d.goals[g].project = nil }
+        }
+    }
+
+    // MARK: Goals
+
+    public func goals(_ term: Term) -> [Goal] {
+        data.goals.filter { $0.term == term && $0.completedOn == nil }
+    }
+
+    public var doneGoals: [Goal] { data.goals.filter { $0.completedOn != nil } }
+
+    @discardableResult
+    public func addGoal(_ title: String, term: Term) -> Goal.ID? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let goal = Goal(title: title, term: term)
+        change { $0.goals.append(goal) }
+        return goal.id
+    }
+
+    public func updateGoal(_ id: Goal.ID, _ body: (inout Goal) -> Void) {
+        guard let i = data.goals.firstIndex(where: { $0.id == id }) else { return }
+        change { d in
+            body(&d.goals[i])
+            // Only short-term goals work toward another, and only a long-term one.
+            if d.goals[i].term == .long {
+                d.goals[i].toward = nil
+            } else {
+                for g in d.goals.indices where d.goals[g].toward == id { d.goals[g].toward = nil }
+            }
+        }
+    }
+
+    public func setGoal(_ id: Goal.ID, done: Bool) {
+        updateGoal(id) { $0.completedOn = done ? today : nil }
+    }
+
+    public func addStep(_ title: String, to id: Goal.ID) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        updateGoal(id) { $0.steps.append(Todo(title: title)) }
+    }
+
+    public func deleteGoal(_ id: Goal.ID) {
+        delete("Goal deleted") { d in
+            d.goals.removeAll { $0.id == id }
+            for g in d.goals.indices where d.goals[g].toward == id { d.goals[g].toward = nil }
+        }
+    }
+
+    /// A goal's own steps, or the tasks of the project it follows.
+    public func steps(of goal: Goal) -> [Todo] {
+        project(goal.project)?.todos ?? goal.steps
+    }
+
+    /// From 0 to 1, or nil when there is nothing to measure yet.
+    public func progress(of goal: Goal) -> Double? {
+        let steps = steps(of: goal)
+        guard !steps.isEmpty else { return nil }
+        return Double(steps.filter(\.isDone).count) / Double(steps.count)
+    }
+
+    public func isOnList(_ step: Todo.ID) -> Bool {
+        data.todos.contains { $0.source == step && !$0.isDone }
+    }
+
+    /// Puts a step on today's list, once.
+    public func sendToToday(_ step: Todo) {
+        guard !step.isDone, !isOnList(step.id) else { return }
+        change { $0.todos.append(Todo(title: step.title, day: today, source: step.id)) }
     }
 
     // MARK: Quotes

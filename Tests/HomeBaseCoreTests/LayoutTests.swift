@@ -39,10 +39,31 @@ final class LayoutTests: XCTestCase {
         }
         var layout = DashboardLayout.standard
         for _ in 0..<60 {
-            let widget = CardKind.allCases[random(5)]
+            let widget = CardKind.allCases[random(CardKind.allCases.count)]
             let rect = GridRect(x: random(24), y: random(16), w: 5 + random(10), h: 4 + random(9))
             if let next = layout.placing(widget, at: rect) { layout = next }
             assertValid(layout)
         }
+    }
+
+    private func saved(_ json: String) throws -> DashboardLayout {
+        try JSONDecoder().decode(DashboardLayout.self, from: Data(json.utf8))
+    }
+
+    func testNewCardUsesFreeSpaceAndLeavesSavedCardsAlone() throws {
+        let old = try saved(#"{"frames":{"greeting":{"x":0,"y":0,"w":16,"h":3},"todo":{"x":0,"y":3,"w":8,"h":7},"notes":{"x":8,"y":3,"w":8,"h":6},"calendar":{"x":0,"y":10,"w":8,"h":5},"projects":{"x":16,"y":0,"w":8,"h":14}}}"#)
+        let next = old.filled()
+        for kind in CardKind.allCases where kind != .goals { XCTAssertEqual(next[kind], old[kind]) }
+        assertValid(next)
+    }
+
+    func testUntouchedOldDefaultBecomesTheNewDefault() throws {
+        let old = try saved(#"{"frames":{"greeting":{"x":0,"y":0,"w":16,"h":3},"todo":{"x":0,"y":3,"w":8,"h":11},"notes":{"x":8,"y":3,"w":8,"h":6},"calendar":{"x":8,"y":9,"w":8,"h":5},"projects":{"x":16,"y":0,"w":8,"h":14}}}"#)
+        XCTAssertEqual(old.filled(), .standard)
+    }
+
+    func testNewCardMakesRoomWhenTheBoardIsFull() throws {
+        let old = try saved(#"{"frames":{"greeting":{"x":0,"y":0,"w":16,"h":3},"todo":{"x":0,"y":3,"w":8,"h":13},"notes":{"x":8,"y":3,"w":8,"h":6},"calendar":{"x":8,"y":9,"w":8,"h":7},"projects":{"x":16,"y":0,"w":8,"h":16}}}"#)
+        assertValid(old.filled())
     }
 }

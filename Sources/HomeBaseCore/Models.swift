@@ -39,12 +39,16 @@ public struct Todo: Codable, Identifiable, Equatable, Sendable {
     public var day: Day?
     /// The day it was checked off, if it was.
     public var completedOn: Day?
+    /// The goal step or project task this was sent from. Checking off either
+    /// one checks off both.
+    public var source: UUID?
 
     public var isDone: Bool { completedOn != nil }
 
-    public init(title: String, day: Day? = nil) {
+    public init(title: String, day: Day? = nil, source: UUID? = nil) {
         self.title = title
         self.day = day
+        self.source = source
     }
 }
 
@@ -83,16 +87,68 @@ public struct Sticky: Codable, Identifiable, Equatable, Sendable {
     public init(text: String = "") { self.text = text }
 }
 
+public enum Term: String, Codable, CaseIterable, Identifiable, Sendable {
+    case short, long
+    public var id: String { rawValue }
+    public var title: String { self == .short ? "Short term" : "Long term" }
+}
+
+public struct Goal: Codable, Identifiable, Equatable, Sendable {
+    public var id = UUID()
+    public var title: String
+    public var term: Term
+    public var target: Day?
+    public var steps: [Todo] = []
+    /// When set, progress follows this project's tasks instead of the steps.
+    public var project: Project.ID?
+    /// The long-term goal this one works toward.
+    public var toward: UUID?
+    public var completedOn: Day?
+
+    public init(title: String, term: Term) {
+        self.title = title
+        self.term = term
+    }
+
+    /// "3 weeks left" for short-term goals, just the year for long-term ones.
+    public func timeLeft(from today: Day) -> String? {
+        guard let target else { return nil }
+        if term == .long { return String(target.key.prefix(4)) }
+        let days = Calendar.current.dateComponents([.day], from: today.date, to: target.date).day ?? 0
+        switch days {
+        case ..<0: return "Past due"
+        case 0: return "Today"
+        case 1: return "1 day left"
+        case ..<14: return "\(days) days left"
+        case ..<70: return "\(days / 7) weeks left"
+        default: return "\(days / 30) months left"
+        }
+    }
+}
+
 public struct HomeData: Codable, Equatable, Sendable {
     public var version = 1
     public var todos: [Todo] = []
     public var projects: [Project] = []
     public var quotes: [Quote] = []
     public var stickies: [Sticky] = []
-    /// Nil until something is moved. Optional, so older files still load.
+    public var goals: [Goal] = []
+    /// Nil until something is moved.
     public var layout: DashboardLayout?
 
     public init() {}
+
+    /// Anything missing is left empty, so files from older versions still load.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        todos = try c.decodeIfPresent([Todo].self, forKey: .todos) ?? []
+        projects = try c.decodeIfPresent([Project].self, forKey: .projects) ?? []
+        quotes = try c.decodeIfPresent([Quote].self, forKey: .quotes) ?? []
+        stickies = try c.decodeIfPresent([Sticky].self, forKey: .stickies) ?? []
+        goals = try c.decodeIfPresent([Goal].self, forKey: .goals) ?? []
+        layout = try c.decodeIfPresent(DashboardLayout.self, forKey: .layout)
+    }
 
     public static var starter: HomeData {
         var d = HomeData()

@@ -105,6 +105,7 @@ final class StoreTests: XCTestCase {
         XCTAssertNil(store.problem)
         XCTAssertEqual(store.data.stickies.first?.text, "kept")
         XCTAssertEqual(store.layout, .standard)
+        XCTAssertTrue(store.data.goals.isEmpty)
     }
 
     func testMovedLayoutIsSavedAndCanBeReset() {
@@ -115,5 +116,72 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(again.layout[.projects], GridRect(x: 16, y: 6, w: 8, h: 10))
         again.resetLayout()
         XCTAssertEqual(again.layout, .standard)
+    }
+
+    func testStepSentToTodayIsCheckedOffInBothPlaces() throws {
+        let store = Store(folder: folder)
+        let id = try XCTUnwrap(store.addGoal("Run 10K", term: .short))
+        store.addStep("Run 5K", to: id)
+        store.addStep("Run 8K", to: id)
+        let step = store.data.goals[0].steps[0]
+        store.sendToToday(step)
+        store.sendToToday(step)
+        XCTAssertEqual(store.todayTodos.map(\.title), ["Run 5K"])
+
+        store.toggle(store.data.todos[0].id)
+        XCTAssertEqual(store.progress(of: store.data.goals[0]), 0.5)
+        store.toggle(step.id)
+        XCTAssertFalse(store.data.todos[0].isDone)
+        XCTAssertEqual(store.progress(of: store.data.goals[0]), 0)
+    }
+
+    func testGoalFollowsProjectAndFallsBackWhenItIsDeleted() throws {
+        let store = Store(folder: folder)
+        let project = try XCTUnwrap(store.addProject("Portal", area: .work))
+        store.addTodo("ship", project: project)
+        let id = try XCTUnwrap(store.addGoal("Launch", term: .short))
+        XCTAssertNil(store.progress(of: store.data.goals[0]))
+        store.updateGoal(id) { $0.project = project }
+        store.toggle(store.data.projects[0].todos[0].id)
+        XCTAssertEqual(store.progress(of: store.data.goals[0]), 1)
+        store.deleteProject(project)
+        XCTAssertNil(store.data.goals[0].project)
+    }
+
+    func testChangingTermOrDeletingClearsLinks() throws {
+        let store = Store(folder: folder)
+        let long = try XCTUnwrap(store.addGoal("Marathon", term: .long))
+        let short = try XCTUnwrap(store.addGoal("10K", term: .short))
+        store.updateGoal(short) { $0.toward = long }
+        store.updateGoal(long) { $0.term = .short }
+        XCTAssertNil(store.data.goals[1].toward)
+        store.updateGoal(long) { $0.term = .long }
+        store.updateGoal(short) { $0.toward = long }
+        store.deleteGoal(long)
+        XCTAssertNil(store.data.goals[0].toward)
+        store.undoDelete()
+        XCTAssertEqual(store.data.goals[1].toward, long)
+    }
+
+    func testDoneGoalsLeaveTheListsAndSurviveRelaunch() throws {
+        let store = Store(folder: folder)
+        let id = try XCTUnwrap(store.addGoal("Read", term: .long))
+        store.setGoal(id, done: true)
+        store.save()
+        let again = Store(folder: folder)
+        XCTAssertTrue(again.goals(.long).isEmpty)
+        XCTAssertEqual(again.doneGoals.map(\.title), ["Read"])
+    }
+
+    func testTimeLeft() {
+        let day = Day()
+        var goal = Goal(title: "x", term: .short)
+        XCTAssertNil(goal.timeLeft(from: day))
+        for (days, text) in [(-1, "Past due"), (0, "Today"), (1, "1 day left"), (13, "13 days left"), (21, "3 weeks left"), (90, "3 months left")] {
+            goal.target = day.adding(days: days)
+            XCTAssertEqual(goal.timeLeft(from: day), text)
+        }
+        goal.term = .long
+        XCTAssertEqual(goal.timeLeft(from: day), String(goal.target!.key.prefix(4)))
     }
 }

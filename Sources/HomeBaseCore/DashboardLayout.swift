@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CardKind: String, CaseIterable, Identifiable, Sendable {
-    case greeting, todo, notes, calendar, projects
+    case greeting, todo, notes, calendar, projects, goals
     public var id: String { rawValue }
 
     /// Smallest size that still reads well, in grid cells.
@@ -31,6 +31,16 @@ public struct DashboardLayout: Codable, Equatable, Sendable {
     private var frames: [String: GridRect]
 
     public static let standard = DashboardLayout(frames: [
+        "greeting": GridRect(x: 0, y: 0, w: 16, h: 3),
+        "todo": GridRect(x: 0, y: 3, w: 8, h: 8),
+        "calendar": GridRect(x: 0, y: 11, w: 8, h: 5),
+        "goals": GridRect(x: 8, y: 3, w: 8, h: 8),
+        "notes": GridRect(x: 8, y: 11, w: 8, h: 5),
+        "projects": GridRect(x: 16, y: 0, w: 8, h: 16),
+    ])
+
+    /// The default before goals existed.
+    private static let standardBeforeGoals = DashboardLayout(frames: [
         "greeting": GridRect(x: 0, y: 0, w: 16, h: 3),
         "todo": GridRect(x: 0, y: 3, w: 8, h: 11),
         "notes": GridRect(x: 8, y: 3, w: 8, h: 6),
@@ -67,6 +77,24 @@ public struct DashboardLayout: Codable, Equatable, Sendable {
             guard let spot = DashboardLayout.spot(for: other, near: self[other], avoiding: settled) else { return nil }
             next.frames[other.rawValue] = spot
             settled.append(spot)
+        }
+        return next
+    }
+
+    /// Adds cards that are newer than this saved layout, moving the existing
+    /// ones only if there is no free space.
+    public func filled() -> DashboardLayout {
+        if self == .standardBeforeGoals { return .standard }
+        var next = self
+        for kind in CardKind.allCases where next.frames[kind.rawValue] == nil {
+            let wanted = DashboardLayout.standard[kind]
+            if let spot = DashboardLayout.spot(for: kind, near: wanted, avoiding: Array(next.frames.values)) {
+                next.frames[kind.rawValue] = spot
+            } else if let made = next.placing(kind, at: wanted) {
+                next = made
+            } else {
+                return .standard
+            }
         }
         return next
     }
