@@ -11,6 +11,7 @@ the screen and shows your day; press it again and your windows come back.
 - **Today's events** from Apple Calendar, read only
 - **Notes and a daily quote** to see every morning; drag notes around and resize them
 - **Works with Claude:** ask Claude to add or change tasks, projects, goals and notes, and see it on the dashboard right away
+- **Pictures you love**, spread over the dashboard the first time you open it each day; click or type and they tuck into a small pile. Add some in settings; without any, nothing shows
 - **Your layout:** drag a card by its title to move it, or by its corner to resize it
 
 Built with SwiftUI and AppKit, with no third-party dependencies.
@@ -70,7 +71,8 @@ be reached from Claude on the web or your phone, and it can't see your calendar.
 ## Your data
 
 Everything stays on your Mac, in
-`~/Library/Application Support/HomeBase/homebase.json`. HomeBase makes no network
+`~/Library/Application Support/HomeBase/homebase.json`. Copies of pictures you
+add go in the `Pictures` folder beside it. HomeBase makes no network
 requests and has no accounts or analytics. If you connect Claude, whatever it
 reads from your dashboard becomes part of that conversation and is sent to
 Anthropic.
@@ -84,6 +86,6 @@ another folder. Sample events are then read from `calendar.json` in that folder.
 
 ## Code
 
-- `Sources/HomeBaseCore`: data model, saving, carryover, quote rotation and layout
+- `Sources/HomeBaseCore`: data model, saving, carryover, quote rotation, pictures and layout
 - `Sources/HomeBaseMCP`: the MCP server and its tools; `Sources/homebase-mcp` starts it
 - `Sources/HomeBase`: overlay window, shortcuts, quick add, calendar and interface

@@ -8,6 +8,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store: Store
     private let calendar: CalendarFeed
+    private let shelf: PictureShelf
     private var overlay: Overlay!
     private var quickAdd: QuickAdd!
     private let hotKeys = HotKeys()
@@ -17,14 +18,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     override init() {
         // HOMEBASE_DATA points at another folder, for trying things out safely.
         let sample = ProcessInfo.processInfo.environment["HOMEBASE_DATA"].map { URL(fileURLWithPath: $0) }
-        store = Store(folder: sample ?? URL.applicationSupportDirectory.appendingPathComponent("HomeBase"))
+        let folder = sample ?? URL.applicationSupportDirectory.appendingPathComponent("HomeBase")
+        store = Store(folder: folder)
+        shelf = PictureShelf(home: folder)
         calendar = CalendarFeed(sampleFolder: sample)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         overlay = Overlay(content: HomeView(close: { [weak self] in self?.overlay.close() })
-            .environmentObject(store).environmentObject(calendar))
+            .environmentObject(store).environmentObject(calendar).environmentObject(shelf))
         quickAdd = QuickAdd(store: store)
         // Shows changes Claude makes right away.
         store.watch()
@@ -40,7 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !refused.isEmpty { NSLog("HomeBase: macOS refused shortcuts %@", refused.joined(separator: ", ")) }
 
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == UInt16(kVK_Escape) else { return event }
+            guard let self else { return event }
+            if self.overlay.owns(event.window), self.shelf.handles(event) { return nil }
+            guard event.keyCode == UInt16(kVK_Escape) else { return event }
             if self.quickAdd.owns(event.window) { self.quickAdd.close(); return nil }
             if self.overlay.owns(event.window) { self.overlay.escape(); return nil }
             return event
@@ -69,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.refreshDay()
         calendar.refresh()
         quickAdd.close()
+        shelf.opening(alreadyOpen: overlay.isOpen)
         overlay.open()
     }
 

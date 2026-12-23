@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject private var store: Store
+    @EnvironmentObject private var shelf: PictureShelf
     let close: () -> Void
     @State private var openProject: Project.ID?
     @AppStorage("veil") private var veil = 0.4
@@ -27,6 +28,11 @@ struct HomeView: View {
             }
             // Clears the menu bar above and the Dock below.
             .padding(EdgeInsets(top: 72, leading: 48, bottom: 104, trailing: 48))
+        }
+        .overlayPreferenceValue(PileAnchor.self) { anchor in
+            GeometryReader { geo in
+                if !shelf.prints.isEmpty { PictureSpread(pile: anchor.map { geo[$0] }) }
+            }
         }
         .overlay(alignment: .bottom) { toast.padding(.bottom, 104) }
         .font(.system(size: 14))
@@ -65,12 +71,20 @@ private struct ToastStyle: ViewModifier {
 
 private struct Header: View {
     @EnvironmentObject private var store: Store
+    @EnvironmentObject private var shelf: PictureShelf
     @Binding var veil: Double
     @AppStorage("quoteOffset") private var offset = 0
     @State private var editingQuotes = false
     @State private var showingSettings = false
 
     var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            greetingAndQuote.frame(maxWidth: .infinity, alignment: .leading)
+            if !shelf.prints.isEmpty { PicturePile() }
+        }
+    }
+
+    private var greetingAndQuote: some View {
         VStack(alignment: .leading, spacing: 10) {
             TimelineView(.everyMinute) { context in
                 VStack(alignment: .leading, spacing: 4) {
@@ -148,6 +162,7 @@ private struct SettingsView: View {
                 Slider(value: $veil, in: 0...1) { Text("Background blur") } minimumValueLabel: { Text("Clear") } maximumValueLabel: { Text("Frosted") }
                     .labelsHidden()
             }
+            PictureSettings()
             Toggle("Open at login", isOn: $atLogin)
                 .onChange(of: atLogin) { _, on in
                     guard on != LoginItem.isOn else { return }
